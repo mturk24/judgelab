@@ -50,7 +50,7 @@ def from_judge_logprobs(
 
     ``logprobs[i]`` maps class -> logprob for ``ann.items[i]`` (e.g. the
     top-logprobs of the score token). Classes the API didn't return get
-    ``floor``. Each row is renormalised over ``ann.classes``.
+    ``floor``. Each row is renormalized over ``ann.classes``.
 
     The judge whose logprobs you use should *not* also be a column in
     ``ann``; drop it with ``ann.select(...)`` first.

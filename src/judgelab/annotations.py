@@ -21,7 +21,7 @@ class Annotations:
     ``annotator_idx[l]`` index into ``items`` / ``annotators``, and
     ``label[l]`` indexes into ``classes``. Crowdsourcing data is usually
     very sparse (thousands of workers, a handful of labels per item), so
-    nothing here materialises the N x M matrix unless you ask for it with
+    nothing here materializes the N x M matrix unless you ask for it with
     :attr:`codes` or :meth:`to_frame`. Build one with :meth:`from_long` or
     :meth:`from_wide`.
     """

@@ -119,6 +119,7 @@ def test_pairwise_agreement(panel):
     assert pw["kappa"].between(-1, 1).all()
 
 
+@pytest.mark.filterwarnings("ignore:only .* labels per item")
 def test_dawid_skene_warns_on_collapsed_class():
     """Sparse data where one annotator says "tie" a lot but nobody corroborates."""
     rng = np.random.default_rng(0)
@@ -129,10 +130,169 @@ def test_dawid_skene_warns_on_collapsed_class():
             rows.append((i, f"w{a}", label))
     ann = jl.Annotations.from_long(pd.DataFrame(rows, columns=["item_id", "annotator", "label"]))
     with pytest.warns(UserWarning, match="collapsed"):
-        jl.dawid_skene(ann)
+        jl.dawid_skene(ann, diag_prior=0)
 
 
 def test_diag_prior_and_one_coin_run(panel):
     ann, truth, _, _ = panel
     for kw in ({"diag_prior": 2.0}, {"one_coin": True}):
         assert accuracy(jl.dawid_skene(ann, **kw), truth) > 0.85
+
+
+def test_auto_diag_prior_closed_form():
+    def ann_with(labels_per_item):
+        rows = [(i, f"w{a}", "x" if a % 2 else "y") for i, n in enumerate(labels_per_item) for a in range(n)]
+        return jl.Annotations.from_long(pd.DataFrame(rows, columns=["item_id", "annotator", "label"]))
+
+    assert jl.auto_diag_prior(ann_with([5] * 10)) == pytest.approx((2 / 4) ** 2)
+    # 10 items with 1 label + 10 with 3: s = 10 * 3 * 2 / 40 = 1.5
+    assert jl.auto_diag_prior(ann_with([1] * 10 + [3] * 10)) == pytest.approx((2 / 1.5) ** 2)
+    assert jl.auto_diag_prior(ann_with([1] * 10)) == 20.0
+    assert jl.auto_diag_prior(ann_with([1] * 99 + [2])) == 20.0  # capped
+
+
+def test_dawid_skene_auto_matches_explicit_value(panel):
+    ann, *_ = panel
+    auto, explicit = jl.dawid_skene(ann), jl.dawid_skene(ann, diag_prior=jl.auto_diag_prior(ann))
+    pd.testing.assert_frame_equal(auto.posterior, explicit.posterior)
+    assert jl.auto_diag_prior(ann) < 1  # redundant panel: auto stays close to classic DS
+    with pytest.raises(ValueError, match="auto"):
+        jl.dawid_skene(ann, diag_prior="big")
+
+
+def test_auto_diag_prior_fixes_sparse_collapse():
+    """Mostly one label per item from many sparse annotators: classic DS
+    collapses, "auto" stays close to majority vote, and both warn."""
+    specs = {f"w{a}": AnnotatorSpec.accurate(0.7, 3, coverage=0.04) for a in range(30)}
+    labels, truth, _ = simulate(1500, CLASSES, specs, prior=[0.5, 0.3, 0.2], seed=3)
+    ann = jl.Annotations.from_long(labels, classes=CLASSES)
+    truth = truth.loc[ann.items]
+    with pytest.warns(UserWarning, match="majority_vote"):
+        auto = jl.dawid_skene(ann)
+    with pytest.warns(UserWarning):
+        classic = jl.dawid_skene(ann, diag_prior=0)
+    assert accuracy(auto, truth) > accuracy(classic, truth) + 0.02
+    assert accuracy(auto, truth) >= accuracy(jl.majority_vote(ann), truth) - 0.02
+
+
+def test_simulate_group_corr_preserves_marginals_and_correlates_errors():
+    k, acc, rho = 2, 0.75, 0.5
+    specs = {f"j{i}": AnnotatorSpec.accurate(acc, k, group="fam") for i in range(2)}
+    specs["solo"] = AnnotatorSpec.accurate(acc, k)
+    labels, truth, _ = simulate(20000, ["n", "y"], specs, seed=0, group_corr={"fam": rho})
+    wide = labels.pivot(index="item_id", columns="annotator", values="label").loc[truth.index]
+    wrong = wide.ne(truth, axis=0)
+    assert wrong.mean().to_numpy() == pytest.approx([1 - acc] * 3, abs=0.015)
+    # Both wrong: rho * (1 - acc) + (1 - rho) * (1 - acc)^2 within the family, (1 - acc)^2 otherwise.
+    assert (wrong["j0"] & wrong["j1"]).mean() == pytest.approx(rho * 0.25 + (1 - rho) * 0.0625, abs=0.01)
+    assert (wrong["j0"] & wrong["solo"]).mean() == pytest.approx(0.0625, abs=0.01)
+
+
+@pytest.fixture(scope="module")
+def correlated_panel():
+    """Realistic regime: 4 LLM judges on every item (3 from one family with
+    correlated errors), 3 humans at 5% coverage each."""
+    k = 2
+    specs = {f"human_{i}": AnnotatorSpec.accurate(0.9, k, coverage=0.05, kind=jl.HUMAN) for i in range(3)}
+    specs |= {f"openai_{i}": AnnotatorSpec.accurate(0.75, k, group="openai") for i in range(3)}
+    specs["anthropic"] = AnnotatorSpec.accurate(0.8, k, group="anthropic")
+    specs["google"] = AnnotatorSpec.biased(0.85, k, toward=1, rate=0.3, group="google")
+    labels, truth, kinds = simulate(2000, ["fail", "pass"], specs, prior=[0.4, 0.6], seed=0, group_corr={"openai": 0.6})
+    ann = jl.Annotations.from_long(labels, classes=["fail", "pass"], kinds=kinds)
+    families = {a: s.group for a, s in specs.items() if s.group}
+    return ann, truth.loc[ann.items], specs, families
+
+
+def test_anchored_dawid_skene_resists_correlated_judges(correlated_panel):
+    ann, truth, specs, families = correlated_panel
+    ds, mv = jl.dawid_skene(ann), jl.majority_vote(ann)
+    anchored = jl.anchored_dawid_skene(ann, families=families)
+    assert accuracy(anchored, truth) > accuracy(mv, truth) + 0.03
+    assert accuracy(anchored, truth) > accuracy(ds, truth) + 0.05
+    # DS over-trusts the correlated family; anchoring estimates it against humans.
+    t = truth.map(["fail", "pass"].index).to_numpy()
+    true_acc = {a: float(np.mean(s.confusion[t, t])) for a, s in specs.items()}
+    assert ds.annotator_stats.loc["openai_0", "est_accuracy"] > true_acc["openai_0"] + 0.1
+    est = anchored.annotator_stats["est_accuracy"]
+    for judge in ("openai_0", "openai_1", "openai_2", "anthropic", "google"):
+        assert est[judge] == pytest.approx(true_acc[judge], abs=0.07), judge
+    assert anchored.annotator_stats.loc["openai_0", "n_anchor_labels"] < 400
+
+
+def test_anchored_dawid_skene_gold_only_closed_form():
+    """With only gold items as anchors, a judge's confusion is its smoothed
+    empirical confusion against gold, and gold items keep their label."""
+    labels, truth, _ = simulate(300, CLASSES, {"j1": AnnotatorSpec.accurate(0.7, 3), "j2": AnnotatorSpec.accurate(0.8, 3)}, seed=5)
+    ann = jl.Annotations.from_long(labels, classes=CLASSES)
+    truth = truth.loc[ann.items]
+    gold = truth.iloc[:60]
+    res = jl.anchored_dawid_skene(ann, gold=gold, smoothing=0.5)
+    j1 = ann.to_frame().loc[gold.index, "j1"]
+    counts = pd.crosstab(gold, j1).reindex(index=CLASSES, columns=CLASSES, fill_value=0) + 0.5
+    expected = counts.div(counts.sum(axis=1), axis=0).to_numpy()
+    np.testing.assert_allclose(res.confusion["j1"].to_numpy(), expected)
+    assert (res.consensus.loc[gold.index] == gold).all()
+    assert (res.quality.loc[gold.index] == 1).all()
+    with pytest.raises(ValueError, match="anchor"):
+        jl.anchored_dawid_skene(ann)
+
+
+def test_anchored_dawid_skene_clamps_gold_among_humans(panel):
+    ann, truth, _, _ = panel
+    gold = truth.iloc[:100]
+    res = jl.anchored_dawid_skene(ann, gold=gold)
+    assert (res.consensus.loc[gold.index] == gold).all()
+    assert accuracy(res, truth) > 0.85
+
+
+def _expected_agreement_reference(result, a, b):
+    """Loop-based reference for dependence_check's expected agreement."""
+    ann, prior = result.annotations, result.prior.to_numpy()
+    codes, conf = ann.codes, result.confusion.array
+    ia, ib = ann.annotators.get_loc(a), ann.annotators.get_loc(b)
+    e = []
+    for i in range(ann.n_items):
+        if np.isnan(codes[i, ia]) or np.isnan(codes[i, ib]):
+            continue
+        q = prior.copy()
+        for m in range(ann.n_annotators):
+            if m not in (ia, ib) and not np.isnan(codes[i, m]):
+                q = q * conf[m, :, int(codes[i, m])]
+        q /= q.sum()
+        e.append(sum(q[k] * sum(conf[ia, k, j] * conf[ib, k, j] for j in range(ann.n_classes)) for k in range(ann.n_classes)))
+    return float(np.mean(e))
+
+
+def test_dependence_check_matches_reference_and_flags_correlated_pair():
+    k = 2
+    specs = {f"ind_{i}": AnnotatorSpec.accurate(0.75, k) for i in range(5)}
+    specs |= {f"fam_{i}": AnnotatorSpec.accurate(0.75, k, group="fam") for i in range(2)}
+    labels, _, _ = simulate(1500, ["n", "y"], specs, seed=1, group_corr={"fam": 0.5})
+    ann = jl.Annotations.from_long(labels)
+    ds = jl.dawid_skene(ann)
+    families = {a: a.split("_")[0] for a in specs}
+    dc = jl.dependence_check(ds, families=families, n_boot=500)
+    assert len(dc) == 21
+    top = dc.iloc[0]
+    assert {top["annotator_a"], top["annotator_b"]} == {"fam_0", "fam_1"} and top["same_family"]
+    assert top["p_value"] < 0.01 and top["excess"] > 3 * dc.iloc[1:]["excess"].max()
+    assert top["expected"] == pytest.approx(_expected_agreement_reference(ds, "fam_0", "fam_1"))
+    with pytest.raises(ValueError, match="dawid_skene"):
+        jl.dependence_check(jl.majority_vote(ann))
+
+
+def test_dependence_check_is_conservative_under_independence():
+    p = []
+    for seed in range(5):
+        labels, _, _ = simulate(1500, ["n", "y"], {f"j{i}": AnnotatorSpec.accurate(0.75, 2) for i in range(6)}, seed=seed)
+        p += list(jl.dependence_check(jl.dawid_skene(jl.Annotations.from_long(labels)), n_boot=500)["p_value"])
+    assert np.mean(np.array(p) < 0.05) <= 0.05
+
+
+def test_dependence_check_on_anchored_result_separates_family(correlated_panel):
+    ann, _, _, families = correlated_panel
+    dc = jl.dependence_check(jl.anchored_dawid_skene(ann), families=families, n_boot=500)
+    assert set(dc["annotator_a"]) | set(dc["annotator_b"]) == set(ann.of_kind(jl.LLM))
+    within = dc[dc["same_family"]]
+    assert len(within) == 3 and dc.head(3)["same_family"].all()
+    assert within["excess"].min() > 3 * dc[~dc["same_family"]]["excess"].max()
