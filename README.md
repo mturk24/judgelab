@@ -83,7 +83,46 @@ Krippendorff's alpha matches the `krippendorff` reference package exactly.
 - Rubric scores are treated as unordered classes in aggregation. Only the
   agreement metrics use the ordering.
 
-## Roadmap: confident learning for fine-tuning
+## Preference data (`judgelab.finetune`)
+
+Finds bad labels in DPO / reward-model training pairs before you train on them.
+
+**One label per pair:** were chosen and rejected swapped?
+
+```python
+from judgelab.finetune import reward_model_probs, find_flipped_pairs
+
+p = reward_model_probs(chosen_emb, rejected_emb, groups=prompt_ids)  # out-of-fold
+audit = find_flipped_pairs(p, pair_ids=ids)
+audit.flips()         # reward model confidently prefers "rejected": review or swap
+audit.ambiguous()     # near coin-flips: likely genuine ties, consider dropping
+train = df[audit.clean_mask().to_numpy()]
+```
+
+`reward_model_probs` is a cheap linear Bradley-Terry model on embeddings. If
+you have a real reward model, train it in K folds and pass its held-out
+P(chosen > rejected) instead. The "how wrong is confidently wrong" threshold
+comes from confident learning rather than a hand-picked cutoff.
+
+**Several raters per pair:** who is right, and which judges have position bias?
+
+```python
+from judgelab.finetune import pair_annotations, position_bias
+
+ann = pair_annotations(df)   # pair_id, rater, choice in {"a", "b"} as displayed
+ds = jl.dawid_skene(ann)
+ds.consensus                 # which response is better
+position_bias(ds)            # P(says a | b better) - P(says b | a better)
+```
+
+On synthetic data (`examples/preference_demo.py`): with 10.7% of 1,200 pairs
+flipped, `find_flipped_pairs` flags 133 with precision 0.88 and recall 0.91.
+With a judge that picks slot "a" half the time regardless, `position_bias`
+puts it first at 0.41; unbiased raters land between 0.00 and 0.09. They aren't
+exactly 0, because consensus errors leak into their estimates, so treat
+anything under ~0.1 as noise.
+
+## Roadmap
 
 ```
 src/judgelab/
@@ -92,12 +131,11 @@ src/judgelab/
 ├── agreement.py        ✅ Krippendorff's alpha, pairwise kappa
 ├── pred_probs.py       ✅ embeddings CV, judge logprobs
 ├── simulate.py         ✅ synthetic panels with known truth
-└── finetune/           ⬜ planned
-    ├── folds.py        K-fold LoRA training, out-of-fold label-token probs
-    ├── classify.py     find_label_issues on classification-style fine-tunes
-    ├── preference.py   flipped-pair detection for DPO/RLHF data (K=2);
-    │                   CROWDLAB when pairs have multiple raters
-    └── sft.py          held-out loss outliers + Datalab near-duplicates
+└── finetune/
+    ├── preference.py   ✅ flipped-pair detection, multi-rater pairs, position bias
+    ├── folds.py        ⬜ K-fold LoRA training, out-of-fold label-token probs
+    ├── classify.py     ⬜ find_label_issues on classification-style fine-tunes
+    └── sft.py          ⬜ held-out loss outliers + Datalab near-duplicates
                         (a heuristic, not confident learning)
 ```
 
