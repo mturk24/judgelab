@@ -78,36 +78,18 @@ Krippendorff's alpha matches the `krippendorff` reference package exactly.
   item. Judges that share a failure mode (same base model, same prompt) look
   like independent agreement and get over-trusted. Check `pairwise_agreement`
   for judge pairs that agree with each other far more than with humans.
-- Dawid-Skene can converge to a bad solution when most annotators are worse
-  than chance; it starts from majority vote to avoid this.
+- Dawid-Skene needs redundancy. With only 1-2 labels per item it can collapse
+  a class and do worse than majority vote (see MT-Bench below). It warns when
+  that happens; try `diag_prior=2..10`, `one_coin=True`, or majority vote.
 - Rubric scores are treated as unordered classes in aggregation. Only the
   agreement metrics use the ordering.
 
-## Preference data (`judgelab.finetune`)
+## Pairwise comparisons (`judgelab.pairwise`)
 
-Finds bad labels in DPO / reward-model training pairs before you train on them.
-
-**One label per pair:** were chosen and rejected swapped?
+Several raters per pair: who is right, and which judges have position bias?
 
 ```python
-from judgelab.finetune import reward_model_probs, find_flipped_pairs
-
-p = reward_model_probs(chosen_emb, rejected_emb, groups=prompt_ids)  # out-of-fold
-audit = find_flipped_pairs(p, pair_ids=ids)
-audit.flips()         # reward model confidently prefers "rejected": review or swap
-audit.ambiguous()     # near coin-flips: likely genuine ties, consider dropping
-train = df[audit.clean_mask().to_numpy()]
-```
-
-`reward_model_probs` is a cheap linear Bradley-Terry model on embeddings. If
-you have a real reward model, train it in K folds and pass its held-out
-P(chosen > rejected) instead. The "how wrong is confidently wrong" threshold
-comes from confident learning rather than a hand-picked cutoff.
-
-**Several raters per pair:** who is right, and which judges have position bias?
-
-```python
-from judgelab.finetune import pair_annotations, position_bias
+from judgelab.pairwise import pair_annotations, position_bias
 
 ann = pair_annotations(df)   # pair_id, rater, choice in {"a", "b"} as displayed
 ds = jl.dawid_skene(ann)
@@ -115,29 +97,39 @@ ds.consensus                 # which response is better
 position_bias(ds)            # P(says a | b better) - P(says b | a better)
 ```
 
-On synthetic data (`examples/preference_demo.py`): with 10.7% of 1,200 pairs
-flipped, `find_flipped_pairs` flags 133 with precision 0.88 and recall 0.91.
-With a judge that picks slot "a" half the time regardless, `position_bias`
-puts it first at 0.41; unbiased raters land between 0.00 and 0.09. They aren't
-exactly 0, because consensus errors leak into their estimates, so treat
-anything under ~0.1 as noise.
+On synthetic data (`examples/position_bias_demo.py`), a judge that picks slot
+"a" half the time regardless comes out first at 0.41; unbiased raters land
+between 0.00 and 0.09. They aren't exactly 0, because consensus errors leak
+into their estimates, so treat anything under ~0.1 as noise.
 
-## Roadmap
+## Results on public datasets
 
-```
-src/judgelab/
-├── annotations.py      ✅ item x annotator matrix, long/wide IO
-├── aggregate.py        ✅ majority vote, Dawid-Skene, CROWDLAB
-├── agreement.py        ✅ Krippendorff's alpha, pairwise kappa
-├── pred_probs.py       ✅ embeddings CV, judge logprobs
-├── simulate.py         ✅ synthetic panels with known truth
-└── finetune/
-    ├── preference.py   ✅ flipped-pair detection, multi-rater pairs, position bias
-    ├── folds.py        ⬜ K-fold LoRA training, out-of-fold label-token probs
-    ├── classify.py     ⬜ find_label_issues on classification-style fine-tunes
-    └── sft.py          ⬜ held-out loss outliers + Datalab near-duplicates
-                        (a heuristic, not confident learning)
-```
+Scripts in `experiments/` (`uv run --group experiments python experiments/<script>.py`).
+
+**Crowdsourcing benchmarks with gold labels** (`crowd_gold.py`), accuracy vs gold:
+
+| | relevance-2 | relevance-5 | NIST TREC |
+|---|---|---|---|
+| labels / workers | 476k / 7,138 | 1.09M / 1,273 | 98k / 766 |
+| majority vote | 0.768 | 0.731 | 0.514 |
+| judgelab Dawid-Skene | **0.812** | **0.742** | 0.609 |
+| crowd-kit Dawid-Skene (reference) | 0.809 | 0.741 | **0.614** |
+
+**MT-Bench human judgments** (`mt_bench.py`): 65 expert humans and GPT-4 on
+the same pairwise comparisons.
+
+- Reproduces the paper's agreement numbers: GPT-4 vs human 67.3% (paper 66%),
+  human vs human 64.6% (63%); without ties 85.6% (85%) and 82.3% (81%).
+- When a human picks the usually-weaker model, a second human agrees 53% of
+  the time but GPT-4 only 33% (259 pairs): GPT-4 under-calls upsets.
+- Nothing beats majority vote at predicting a held-out human's label (0.68).
+  Most items have one or two labels, so there is little to aggregate, and
+  Dawid-Skene without a prior collapses the "tie" class (0.55).
+
+## Related
+
+Confident learning for fine-tuning data (flipped preference pairs, etc.) lives
+in a separate package.
 
 ## Development
 
