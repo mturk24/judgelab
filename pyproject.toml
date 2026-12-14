@@ -19,6 +19,11 @@ dev = [
     "krippendorff>=0.8",
     "pytest>=8",
 ]
+experiments = [
+    "crowd-kit>=1.4.2",
+    "huggingface-hub>=2.7.0",
+    "pyarrow>=25.0.1",
+]
 
 [build-system]
 requires = ["hatchling"]

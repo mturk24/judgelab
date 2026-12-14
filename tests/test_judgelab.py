@@ -39,6 +39,9 @@ def test_from_long_roundtrip_and_validation():
     assert ann.to_frame().loc[1, "b"] == "y"
     with pytest.raises(ValueError, match="duplicate"):
         jl.Annotations.from_long(pd.concat([df, df.iloc[[0]]]))
+    twice = pd.concat([df, pd.DataFrame({"item_id": [1], "annotator": ["a"], "label": ["y"]})])
+    assert jl.Annotations.from_long(twice, duplicates="last").to_frame().loc[1, "a"] == "y"
+    assert jl.Annotations.from_long(twice, duplicates="first").to_frame().loc[1, "a"] == "x"
     with pytest.raises(ValueError, match="not in classes"):
         jl.Annotations.from_long(df, classes=["x"])
 
@@ -114,3 +117,22 @@ def test_pairwise_agreement(panel):
     pw = jl.pairwise_agreement(ann).set_index(["annotator_a", "annotator_b"])
     assert pw.loc[("judge_strong", "judge_weak"), "n_overlap"] == ann.n_items
     assert pw["kappa"].between(-1, 1).all()
+
+
+def test_dawid_skene_warns_on_collapsed_class():
+    """Sparse data where one annotator says "tie" a lot but nobody corroborates."""
+    rng = np.random.default_rng(0)
+    rows = []
+    for i in range(300):
+        for a in rng.choice(40, size=1 + (i % 4 == 0), replace=False):
+            label = "tie" if a < 10 and rng.random() < 0.7 else rng.choice(["a", "b"])
+            rows.append((i, f"w{a}", label))
+    ann = jl.Annotations.from_long(pd.DataFrame(rows, columns=["item_id", "annotator", "label"]))
+    with pytest.warns(UserWarning, match="collapsed"):
+        jl.dawid_skene(ann)
+
+
+def test_diag_prior_and_one_coin_run(panel):
+    ann, truth, _, _ = panel
+    for kw in ({"diag_prior": 2.0}, {"one_coin": True}):
+        assert accuracy(jl.dawid_skene(ann, **kw), truth) > 0.85

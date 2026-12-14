@@ -169,14 +169,14 @@ def position_bias(result: AggregationResult) -> pd.DataFrame:
     if not result.confusion:
         raise ValueError("position_bias needs a dawid_skene result (it uses the confusion matrices)")
     ann = result.annotations
+    said_a = np.bincount(ann.annotator_idx, weights=ann.label == ann.classes.index(A), minlength=ann.n_annotators)
+    rate_a = said_a / ann.n_labels_per_annotator
     rows = {}
-    for rater, conf in result.confusion.items():
-        m = ann.annotators.get_loc(rater)
-        given = ann.codes[ann.mask[:, m], m]
+    for m, (rater, conf) in enumerate(result.confusion.items()):
         a_given_b, b_given_a = conf.loc[B, A], conf.loc[A, B]
         rows[rater] = {
-            "n_labels": len(given),
-            "rate_a": float(np.mean(given == ann.classes.index(A))),
+            "n_labels": int(ann.n_labels_per_annotator[m]),
+            "rate_a": float(rate_a[m]),
             "p_a_given_b_better": a_given_b,
             "p_b_given_a_better": b_given_a,
             "bias": a_given_b - b_given_a,

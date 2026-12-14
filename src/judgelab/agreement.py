@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from itertools import combinations
 from typing import Literal
 
 import numpy as np
@@ -56,19 +55,21 @@ def _distance(level: str, classes: list, n_c: np.ndarray) -> np.ndarray:
 def pairwise_agreement(ann: Annotations, min_overlap: int = 5) -> pd.DataFrame:
     """Raw agreement and Cohen's kappa for every annotator pair that labeled
     at least ``min_overlap`` items in common."""
+    long = pd.DataFrame({"item": ann.item_idx, "ann": ann.annotator_idx, "label": ann.label})
+    pairs = long.merge(long, on="item", suffixes=("_a", "_b"))
+    pairs = pairs[pairs["ann_a"] < pairs["ann_b"]]
+    labels = list(range(ann.n_classes))
     rows = []
-    for a, b in combinations(range(ann.n_annotators), 2):
-        both = ann.mask[:, a] & ann.mask[:, b]
-        n = int(both.sum())
-        if n < min_overlap:
+    for (a, b), g in pairs.groupby(["ann_a", "ann_b"], sort=True):
+        if len(g) < min_overlap:
             continue
-        x, y = ann.codes[both, a].astype(int), ann.codes[both, b].astype(int)
-        kappa = cohen_kappa_score(x, y, labels=list(range(ann.n_classes))) if len(set(x) | set(y)) > 1 else np.nan
+        x, y = g["label_a"].to_numpy(), g["label_b"].to_numpy()
+        kappa = cohen_kappa_score(x, y, labels=labels) if len(set(x) | set(y)) > 1 else np.nan
         rows.append(
             {
                 "annotator_a": ann.annotators[a],
                 "annotator_b": ann.annotators[b],
-                "n_overlap": n,
+                "n_overlap": len(g),
                 "agreement": float((x == y).mean()),
                 "kappa": float(kappa),
             }
