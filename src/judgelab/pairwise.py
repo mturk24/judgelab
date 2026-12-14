@@ -171,6 +171,7 @@ def upset_agreement(
     choice_col: str = "choice",
     a: Hashable = A,
     b: Hashable = B,
+    matched: bool = True,
 ) -> pd.DataFrame:
     """How often a judge backs a human who picked the weaker model, vs how
     often a second human does.
@@ -191,6 +192,11 @@ def upset_agreement(
     disagreement; "excluded": those pairs are dropped), with ``agreement``
     and ``n`` (number of upset-comparator pairs; pairs on the same item are
     not independent).
+
+    ``matched=True`` (default) keeps only upset labels on items with at least
+    one other human label, so judges and the human baseline are scored on the
+    same upsets. With ``matched=False`` judges are also scored on upsets no
+    second human saw, which compares different item sets.
     """
     judges = [judges] if isinstance(judges, str) or not isinstance(judges, Sequence) else list(judges)
     d = df[[item_col, rater_col, model_a_col, model_b_col, choice_col]].copy()
@@ -218,6 +224,9 @@ def upset_agreement(
     d = d[(gap > 0) & (gap >= min_gap)]
 
     upsets = d[~d["rater"].isin(judges) & (d["side"] == d["under"])][["item", "rater", "under"]]
+    if matched:
+        n_humans = d[~d["rater"].isin(judges)].groupby("item").size()
+        upsets = upsets[upsets["item"].map(n_humans) >= 2]
     pairs = upsets.merge(d[["item", "rater", "side"]], on="item", suffixes=("", "_c"))
     pairs = pairs[pairs["rater"] != pairs["rater_c"]]
     pairs["comparator"] = np.where(pairs["rater_c"].isin(judges), pairs["rater_c"], "human")

@@ -115,8 +115,10 @@ Krippendorff's alpha matches the `krippendorff` reference package exactly.
 - Anchored judge accuracies are measured against the humans. When humans are
   noisy and rarely overlap, their own noise can't be estimated, and judge
   accuracies come out somewhat low (by about 0.03 in the simulation below).
-- Dawid-Skene needs redundancy. With 1-2 labels per item, use majority vote;
-  "auto" only keeps DS from collapsing (see the tables below).
+- Dawid-Skene needs redundancy. With 1-2 labels per item, use majority vote.
+  "auto" reduces class collapse but does not prevent it: with exactly one
+  label per item, or many low-volume and constant labelers, a class can
+  still collapse. `dawid_skene` warns when that happens.
 - Rubric scores are treated as unordered classes in aggregation. Only the
   agreement metrics use the ordering.
 
@@ -203,9 +205,11 @@ the same pairwise comparisons.
   human vs human 64.6% (63%); without ties 85.6% (85%) and 82.3% (81%).
 - Upsets (`upset_agreement`, strength order from human win rates): when a
   human picks the weaker model, a second human agrees 37.2% of the time
-  (360 pairs) and GPT-4 29.5% (275); counting only non-tie comparators,
-  49.3% (272) vs 39.3% (206). GPT-4 under-calls upsets, but by less than the
-  53% vs 33% this README used to report, which did not reproduce.
+  (360 pairs) and GPT-4 33.3% (147, scored on the same upsets); counting
+  only non-tie comparators, 49.3% (272) vs 45.8% (107). GPT-4 under-calls
+  upsets by about 4 points. (Scoring GPT-4 on every upset, including ones no
+  second human saw, gives 29.5% / 39.3%, but that compares different items;
+  `upset_agreement` now matches them by default.)
 - Nothing beats majority vote at predicting a held-out human's label. Most
   items have one or two labels, so there is little to aggregate:
 
@@ -245,10 +249,10 @@ count as ties, as in the paper):
   interval is about ±0.017, so gaps under ~0.03 are not a ranking.
 - Position bias is small (first-slot rate 0.50-0.53) and judges call ties
   about half as often as humans.
-- Upsets: when a human picks the weaker 2023 model, the judges agree 44-49%
+- Upsets: when a human picks the weaker 2023 model, the judges agree 44-50%
   of the time (non-tie comparators) against 49% for a second human, and
-  40-45% vs 37% counting ties. The under-calling seen for GPT-4 in 2023 is
-  mostly gone.
+  40-45% vs 37% counting ties (same 248 upsets for every judge). The
+  4-point under-calling measured for GPT-4 in 2023 is gone.
 - Family preference: on GPT-4/GPT-3.5 vs Claude-v1 pairs, judges' OpenAI win
   rate minus humans' ranges from -0.06 (Haiku) to +0.05 (Astra); every 95%
   interval includes zero.

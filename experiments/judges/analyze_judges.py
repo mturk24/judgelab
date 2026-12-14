@@ -109,30 +109,15 @@ def strength(h: pd.DataFrame) -> dict:
     return pd.DataFrame(rows, columns=["m", "w"]).groupby("m")["w"].mean().to_dict()
 
 
-def upset_table(h: pd.DataFrame, judge_labels: dict[str, pd.Series]) -> pd.DataFrame:
-    """When a human picks the weaker model, how often does a second human / each judge agree?"""
-    s = strength(h)
-    rows = []
-    for drop_ties in (False, True):
-        hh = []
-        jj = {name: [] for name in judge_labels}
-        for item, g in h.groupby("item_id"):
-            ma, mb = g["model_a"].iloc[0], g["model_b"].iloc[0]
-            weak = "model_a" if s[ma] < s[mb] else "model_b"
-            for i, r in g.iterrows():
-                if r["label"] != weak:
-                    continue
-                for k, o in g.iterrows():
-                    if k != i and not (drop_ties and o["label"] == "tie"):
-                        hh.append(o["label"] == weak)
-                for name, lab in judge_labels.items():
-                    if item in lab.index and not (drop_ties and lab[item] == "tie"):
-                        jj[name].append(lab[item] == weak)
-        tag = "excl. ties" if drop_ties else "incl. ties"
-        rows.append({"rater": "second human", "ties": tag, "agree_with_upset": np.mean(hh), "n": len(hh)})
-        for name, v in jj.items():
-            rows.append({"rater": name, "ties": tag, "agree_with_upset": np.mean(v) if v else np.nan, "n": len(v)})
-    return pd.DataFrame(rows)
+def upset_table(h: pd.DataFrame, comb: pd.DataFrame, judges: list[str]) -> pd.DataFrame:
+    """judgelab.pairwise.upset_agreement on humans + order-combined judge labels
+    (matched: judges are scored only on upsets a second human also labeled)."""
+    rows = pd.concat([
+        h[["item_id", "judge", "model_a", "model_b", "label"]].rename(columns={"judge": "rater"}),
+        comb[["item_id", "judge", "label"]].rename(columns={"judge": "rater"})
+        .merge(h.drop_duplicates("item_id")[["item_id", "model_a", "model_b"]], on="item_id"),
+    ])
+    return jl.upset_agreement(rows, judges, choice_col="label", a="model_a", b="model_b")
 
 
 def lengths(items: pd.DataFrame) -> pd.Series:
@@ -229,9 +214,10 @@ def main():
     print(summary[[c for c in cols if c in summary]].round(3).to_string(index=False))
 
     print("\nUpsets: agreement with a human who picked the weaker model")
-    ups = upset_table(h[h["item_id"].isin(covered)], {k: v[v.index.isin(covered)] for k, v in labels.items()})
+    ups = upset_table(h[h["item_id"].isin(covered)], comb[comb["item_id"].isin(covered)], judges)
     ups.to_csv(RES / "judges_upsets.csv", index=False)
-    print(ups.pivot(index="rater", columns="ties", values="agree_with_upset").round(3).to_string())
+    print(ups.pivot(index="comparator", columns="comparator_ties", values="agreement").round(3).join(
+        ups[ups["comparator_ties"] == "included"].set_index("comparator")["n"]).to_string())
 
     # Position effects from judgelab.pairwise (verdicts as shown: A = first slot).
     shown = j[j["item_id"].isin(covered)].assign(choice=lambda d: d["verdict"].map({"A": "a", "B": "b", "C": "tie"}))

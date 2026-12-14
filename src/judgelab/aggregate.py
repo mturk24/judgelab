@@ -117,8 +117,10 @@ def dawid_skene(
 
     ``one_coin=True`` fits one accuracy per annotator instead of a full
     K x K confusion matrix (errors spread evenly over the other classes).
-    Far fewer parameters, so it is the safer choice when annotators have
-    only tens of labels each.
+    Far fewer parameters, which can help when annotators have only tens of
+    labels each, but it is not uniformly safer: with many low-volume or
+    constant labelers it can also collapse onto one class. Check the
+    consensus against majority vote before trusting it.
 
     Dawid-Skene needs redundancy. Below 2 labels per item on average a
     warning recommends :func:`majority_vote`. Separately, a warning is
@@ -141,8 +143,9 @@ def dawid_skene(
         warnings.warn(
             f"Dawid-Skene collapsed class(es) {[c for c, x in zip(ann.classes, low) if x]}: estimated prevalence "
             f"{[round(float(p), 3) for p in prior[low]]} vs raw vote share "
-            f"{[round(float(v), 3) for v in vote_share[low]]}. This usually means too few "
-            "labels per item; try a larger diag_prior or majority_vote.",
+            f"{[round(float(v), 3) for v in vote_share[low]]}. Common causes: few "
+            "labels per item, or many annotators with few labels each (or who give one label to "
+            "everything); try a larger diag_prior, drop constant labelers, or use majority_vote.",
             stacklevel=2,
         )
 

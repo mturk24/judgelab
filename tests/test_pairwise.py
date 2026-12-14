@@ -122,6 +122,15 @@ def test_upset_agreement_hand_example():
     # A minimum gap larger than the strength difference leaves nothing.
     assert (upset_agreement(df, "judge", strength={"weak": 0, "strong": 1}, min_gap=2)["n"] == 0).all()
 
+    # Item 4: a lone human picks the underdog and the judge agrees. No second human saw it,
+    # so by default it is left out for the judge too; matched=False counts it.
+    df4 = pd.concat([df, pd.DataFrame([(4, "h1", "weak", "strong", "a"), (4, "judge", "weak", "strong", "a")], columns=df.columns)])
+    m = upset_agreement(df4, "judge", strength=["weak", "strong"]).set_index(["comparator", "comparator_ties"])
+    assert m.loc[("judge", "included"), "n"] == 3
+    u = upset_agreement(df4, "judge", strength=["weak", "strong"], matched=False).set_index(["comparator", "comparator_ties"])
+    assert u.loc[("judge", "included"), "n"] == 4
+    assert u.loc[("judge", "included"), "agreement"] == pytest.approx(2 / 4)
+
 
 MT_BENCH = Path(__file__).parents[1] / "data" / "mt_bench" / "data"
 
@@ -135,12 +144,18 @@ def test_upset_agreement_reproduces_mt_bench_numbers():
     out = out.set_index(["comparator", "comparator_ties"])
     assert out.loc[("human", "included"), "agreement"] == pytest.approx(0.372, abs=5e-4)
     assert out.loc[("human", "included"), "n"] == 360
-    assert out.loc[("gpt4_pair", "included"), "agreement"] == pytest.approx(0.295, abs=5e-4)
-    assert out.loc[("gpt4_pair", "included"), "n"] == 275
+    # Matched (default): GPT-4 scored only on upsets a second human also labeled.
+    assert out.loc[("gpt4_pair", "included"), "agreement"] == pytest.approx(0.333, abs=5e-4)
+    assert out.loc[("gpt4_pair", "included"), "n"] == 147
     assert out.loc[("human", "excluded"), "agreement"] == pytest.approx(0.493, abs=5e-4)
     assert out.loc[("human", "excluded"), "n"] == 272
-    assert out.loc[("gpt4_pair", "excluded"), "agreement"] == pytest.approx(0.393, abs=5e-4)
-    assert out.loc[("gpt4_pair", "excluded"), "n"] == 206
+    assert out.loc[("gpt4_pair", "excluded"), "agreement"] == pytest.approx(0.458, abs=5e-4)
+    assert out.loc[("gpt4_pair", "excluded"), "n"] == 107
+    # Unmatched: GPT-4 on every upset label (different item set from the human baseline).
+    um = upset_agreement(df, "gpt4_pair", strength=order, rater_col="judge", choice_col="winner",
+                         a="model_a", b="model_b", matched=False).set_index(["comparator", "comparator_ties"])
+    assert um.loc[("gpt4_pair", "included"), "agreement"] == pytest.approx(0.295, abs=5e-4)
+    assert um.loc[("gpt4_pair", "included"), "n"] == 275
     # The default strength (human win rate, ties = half) gives the same ordering.
     default = upset_agreement(df, "gpt4_pair", rater_col="judge", choice_col="winner", a="model_a", b="model_b")
     pd.testing.assert_frame_equal(default.set_index(["comparator", "comparator_ties"]), out)
