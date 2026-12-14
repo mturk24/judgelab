@@ -220,6 +220,44 @@ the same pairwise comparisons.
 | Dawid-Skene, humans (`diag_prior=0`) | 0.554 |
 | Dawid-Skene, humans + GPT-4 (`diag_prior=0`) | 0.449 |
 
+**Current LLM judges on MT-Bench** (`judges/run_judges.py`, `judges/analyze_judges.py`):
+seven judges re-graded the 2,396 human-labeled MT-Bench pairs in both display
+orders, with the paper's pairwise prompt at medium reasoning effort (December
+2026; 33,544 calls, $203). The judges are current, but the answers being
+judged are MT-Bench's 2023 model outputs. Results on the 2,391 pairs where every
+judge returned a parseable verdict (verdicts that flip with display order
+count as ties, as in the paper):
+
+| judge | agrees with humans | without ties | order-consistent | picks first slot | ties | picks longer | anchored DS accuracy |
+|---|---|---|---|---|---|---|---|
+| claude-opus-5-5 | **0.699** | 0.856 | **0.944** | 0.498 | 0.118 | 0.690 | **0.822** |
+| claude-haiku-5-5 | 0.690 | 0.859 | 0.905 | 0.507 | 0.136 | 0.697 | 0.804 |
+| claude-sonnet-5-5 | 0.686 | **0.866** | 0.938 | 0.503 | 0.109 | 0.697 | 0.806 |
+| gpt-6.3-astra | 0.673 | 0.839 | 0.936 | 0.513 | 0.111 | 0.653 | 0.789 |
+| gpt-6.2-sol | 0.653 | 0.827 | 0.913 | 0.529 | 0.125 | 0.648 | 0.763 |
+| gpt-6-luna | 0.651 | 0.833 | 0.906 | 0.516 | 0.127 | 0.655 | 0.753 |
+| gpt-6.1-terra | 0.641 | 0.814 | **0.944** | 0.501 | 0.090 | 0.635 | 0.750 |
+| *human vs. human* | *0.646* | *0.823* | | | *0.233* | *0.693* | |
+
+- The Claude judges agree with the experts more than one expert agrees with
+  another (0.69-0.70 vs 0.646); the GPT judges are at about the human level
+  (0.64-0.67; GPT-6.1 Terra slightly below). Each judge's 95% bootstrap
+  interval is about ±0.017, so gaps under ~0.03 are not a ranking.
+- Position bias is small (first-slot rate 0.50-0.53) and judges call ties
+  about half as often as humans.
+- Upsets: when a human picks the weaker 2023 model, the judges agree 44-49%
+  of the time (non-tie comparators) against 49% for a second human, and
+  40-45% vs 37% counting ties. The under-calling seen for GPT-4 in 2023 is
+  mostly gone.
+- Family preference: on GPT-4/GPT-3.5 vs Claude-v1 pairs, judges' OpenAI win
+  rate minus humans' ranges from -0.06 (Haiku) to +0.05 (Astra); every 95%
+  interval includes zero.
+- The judges are not independent of each other: every pair agrees more than
+  the anchored model predicts (`dependence_check`), most within a family
+  (excess 0.19-0.23 among the GPT judges, 0.14-0.17 among Claude judges,
+  0.12-0.16 across families). Plain Dawid-Skene therefore over-trusts all of
+  them (estimated accuracy 0.85-0.89); the anchored fit gives 0.75-0.82.
+
 **Diagonal prior** (`diag_prior_grid.py`; accuracy vs gold, or vs the held-out
 human label on MT-Bench):
 

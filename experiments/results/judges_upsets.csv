@@ -1,0 +1,17 @@
+rater,ties,agree_with_upset,n
+second human,incl. ties,0.37222222222222223,360
+claude-haiku-5-5,incl. ties,0.4300202839756592,493
+claude-opus-5-5,incl. ties,0.3995943204868154,493
+claude-sonnet-5-5,incl. ties,0.40973630831643004,493
+gpt-6-luna,incl. ties,0.3975659229208925,493
+gpt-6.1-terra,incl. ties,0.4462474645030426,493
+gpt-6.2-sol,incl. ties,0.4259634888438134,493
+gpt-6.3-astra,incl. ties,0.4340770791075051,493
+second human,excl. ties,0.49264705882352944,272
+claude-haiku-5-5,excl. ties,0.4918793503480278,431
+claude-opus-5-5,excl. ties,0.4407158836689038,447
+claude-sonnet-5-5,excl. ties,0.4675925925925926,432
+gpt-6-luna,excl. ties,0.46445497630331756,422
+gpt-6.1-terra,excl. ties,0.48672566371681414,452
+gpt-6.2-sol,excl. ties,0.48498845265588914,433
+gpt-6.3-astra,excl. ties,0.47345132743362833,452
