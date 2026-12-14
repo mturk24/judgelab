@@ -21,9 +21,20 @@ dev = [
     "krippendorff>=0.8",
     "pytest>=8",
 ]
-experiments = [
+examples = [
     "crowd-kit>=1.4.2",
     "huggingface-hub>=2.7.0",
+    "ipykernel>=7.3.0",
+    "jupyterlab>=4.6.7",
+    "nbclient>=0.11.0",
+    "nbformat>=5.11.1",
+    "pyarrow>=25.0.1",
+]
+experiments = [
+    "anthropic>=2.20.0",
+    "crowd-kit>=1.4.2",
+    "huggingface-hub>=2.7.0",
+    "openai>=3.68.0",
     "pyarrow>=25.0.1",
 ]
 
