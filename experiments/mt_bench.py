@@ -4,12 +4,16 @@
 1. Reproduce the paper's agreement numbers (GPT-4 vs human, human vs human).
 2. Held-out human prediction: hide one human label per multi-labeled item and
    predict it from the remaining labels with each aggregation method.
-3. Per-annotator reliability from Dawid-Skene.
+3. Per-annotator reliability from Dawid-Skene, and GPT-4's reliability when
+   anchored on the humans.
+4. Upsets: when a human picks the weaker model, how often does a second
+   human agree, vs GPT-4?
 
 uv run --group experiments python experiments/mt_bench.py
 """
 
 import glob
+import warnings
 from itertools import combinations
 
 import numpy as np
@@ -21,16 +25,21 @@ import judgelab as jl
 KEY = ["question_id", "model_a", "model_b", "turn"]
 CLASSES = ["model_a", "model_b", "tie"]
 GPT4 = "gpt4_pair"
+# DS warns on every hold-out that 1-2 labels per item is too few; we know.
+warnings.filterwarnings("ignore", category=UserWarning)
+# Strength order from the human win rates (ties = half a win).
+STRENGTH = ["llama-13b", "alpaca-13b", "vicuna-13b-v1.2", "claude-v1", "gpt-3.5-turbo", "gpt-4"]
 
 
-def load() -> pd.DataFrame:
+def load(models: bool = False) -> pd.DataFrame:
     path = snapshot_download("lmsys/mt_bench_human_judgments", repo_type="dataset", local_dir="data/mt_bench")
     frames = [pd.read_parquet(f) for f in sorted(glob.glob(f"{path}/data/*.parquet"))]
     df = pd.concat(frames, ignore_index=True)
     # GPT-4 is run in both orders; disagreement between orders is reported as a tie.
     df["label"] = df["winner"].replace({"tie (inconsistent)": "tie", "tie (bothbad)": "tie"})
     df["item_id"] = df[KEY].astype(str).agg("|".join, axis=1)
-    return df.rename(columns={"judge": "annotator"})[["item_id", "annotator", "label"]]
+    cols = ["item_id", "annotator", "label"] + (["model_a", "model_b"] if models else [])
+    return df.rename(columns={"judge": "annotator"})[cols]
 
 
 def random_pair_agreement(df: pd.DataFrame, a_filter, b_filter, drop_ties: bool) -> tuple[float, int]:
@@ -72,9 +81,12 @@ def heldout_prediction(df: pd.DataFrame, kinds: dict, n_seeds: int = 20) -> pd.D
         ann_h = jl.Annotations.from_long(humans_only, classes=CLASSES)
         ann_all = jl.Annotations.from_long(rest, classes=CLASSES, kinds=kinds)
         acc(jl.majority_vote(ann_h), "MV humans")
-        acc(jl.dawid_skene(ann_h), "DS humans")
+        acc(jl.dawid_skene(ann_h, diag_prior=0), "DS humans (diag=0)")
+        acc(jl.dawid_skene(ann_h), "DS humans (auto)")
         acc(jl.majority_vote(ann_all), "MV humans + GPT-4")
-        acc(jl.dawid_skene(ann_all), "DS humans + GPT-4")
+        acc(jl.dawid_skene(ann_all, diag_prior=0), "DS humans + GPT-4 (diag=0)")
+        acc(jl.dawid_skene(ann_all), "DS humans + GPT-4 (auto)")
+        acc(jl.anchored_dawid_skene(ann_all), "anchored DS humans + GPT-4")
         acc(rest[rest["annotator"] == GPT4].set_index("item_id")["label"], "GPT-4 alone")
     return pd.DataFrame(rows)
 
@@ -104,14 +116,23 @@ def main():
     print(summary.round(4).to_string())
 
     print("\n3. Dawid-Skene annotator reliability (annotators with >= 30 labels)")
-    ds = jl.dawid_skene(ann)
+    ds, anchored = jl.dawid_skene(ann), jl.anchored_dawid_skene(ann)
     stats = ds.annotator_stats[ds.annotator_stats["n_labels"] >= 30].sort_values("est_accuracy")
     print(stats.round(3).to_string())
     print("\n   GPT-4 confusion, P(GPT-4 says | consensus):")
     print(ds.confusion[GPT4].round(2).to_string())
+    print("\n   GPT-4 anchored on the humans: est_accuracy "
+          f"{anchored.annotator_stats.loc[GPT4, 'est_accuracy']:.3f} (Dawid-Skene: {ds.annotator_stats.loc[GPT4, 'est_accuracy']:.3f})")
+    print(anchored.confusion[GPT4].round(2).to_string())
+
+    print("\n4. Upsets: a human picks the weaker model; does a second human / GPT-4 agree?")
+    up = jl.upset_agreement(load(models=True), GPT4, strength=STRENGTH, rater_col="annotator", choice_col="label",
+                            a="model_a", b="model_b")
+    print(up.round(3).to_string(index=False))
 
     ho.to_csv("experiments/results/mt_bench_heldout.csv", index=False)
     stats.to_csv("experiments/results/mt_bench_annotators.csv")
+    up.to_csv("experiments/results/mt_bench_upsets.csv", index=False)
 
 
 if __name__ == "__main__":

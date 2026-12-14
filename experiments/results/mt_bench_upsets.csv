@@ -1,0 +1,5 @@
+comparator,comparator_ties,agreement,n
+human,included,0.37222222222222223,360
+human,excluded,0.49264705882352944,272
+gpt4_pair,included,0.29454545454545455,275
+gpt4_pair,excluded,0.3932038834951456,206
