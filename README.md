@@ -129,7 +129,7 @@ the same pairwise comparisons.
 ## Related
 
 Confident learning for fine-tuning data (flipped preference pairs, etc.) lives
-in a separate package.
+in [cleantune](https://github.com/mturk24/cleantune).
 
 ## Development
 
