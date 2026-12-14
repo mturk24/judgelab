@@ -137,3 +137,7 @@ in [cleantune](https://github.com/mturk24/cleantune).
 uv sync
 uv run pytest
 ```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
