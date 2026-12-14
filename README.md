@@ -13,10 +13,7 @@ common one: an LLM judge (or several) scores every item, and humans label a
 - Position bias, order consistency, and whether the judge backs humans who
   pick the underdog (`judgelab.pairwise`)
 
-Confident learning for fine-tuning data (flipped preference pairs and similar)
-lives in the sibling package [cleantune](https://github.com/mturk24/cleantune);
-judgelab is only about evaluation labels. The `crowdlab` wrapper uses
-[cleanlab](https://github.com/cleanlab/cleanlab).
+The `crowdlab` wrapper uses [cleanlab](https://github.com/cleanlab/cleanlab).
 
 ## Judge aggregation
 
