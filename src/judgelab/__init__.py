@@ -9,7 +9,14 @@ from judgelab.aggregate import (
     dawid_skene,
     majority_vote,
 )
-from judgelab.agreement import dependence_check, krippendorff_alpha, pairwise_agreement
+from judgelab.agreement import (
+    EffectiveJudges,
+    dependence_check,
+    effective_judges,
+    human_reference,
+    krippendorff_alpha,
+    pairwise_agreement,
+)
 from judgelab.annotations import HUMAN, LLM, Annotations
 from judgelab.calibrate import alt_test, ppi_mean, rogan_gladen
 from judgelab.pairwise import order_consistency, swapped_annotations, upset_agreement
@@ -18,6 +25,7 @@ __all__ = [
     "HUMAN",
     "LLM",
     "AggregationResult",
+    "EffectiveJudges",
     "Annotations",
     "alt_test",
     "anchored_dawid_skene",
@@ -26,6 +34,8 @@ __all__ = [
     "crowdlab",
     "dawid_skene",
     "dependence_check",
+    "effective_judges",
+    "human_reference",
     "krippendorff_alpha",
     "majority_vote",
     "order_consistency",

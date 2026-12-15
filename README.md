@@ -6,7 +6,8 @@ common one: an LLM judge (or several) scores every item, and humans label a
 
 - What is the consensus label, without letting a high-volume judge define
   the truth it is scored against? (`dawid_skene`, `anchored_dawid_skene`)
-- Do some judges make the *same* mistakes? (`dependence_check`)
+- Do some judges make the *same* mistakes, and how many independent judges
+  is the panel really worth? (`dependence_check`, `effective_judges`)
 - What is the pass rate / mean score, corrected with the human subset, with
   a confidence interval? (`rogan_gladen`, `ppi_mean`)
 - Can the judge replace the human annotators? (`alt_test`)
@@ -43,6 +44,7 @@ jl.pairwise_agreement(ann)
 families = {"gpt_judge": "openai", "claude_judge": "anthropic"}
 anc = jl.anchored_dawid_skene(ann, families=families)   # gold= clamps known items
 jl.dependence_check(anc, families=families)   # judge pairs agreeing beyond independence
+jl.effective_judges(ann).n_eff_kish            # panel's worth in independent judges
 ```
 
 ### Which method
@@ -65,6 +67,16 @@ item's posterior from the *other* annotators), with a parametric-bootstrap
 p-value. Run it on an anchored result: plain Dawid-Skene absorbs a correlated
 group's agreement into inflated accuracies, so the group looks independent
 and the honest judges look correlated.
+
+`effective_judges(ann)` turns error overlap into one number: how many
+independent judges the panel is worth. A judge is wrong on an item when it
+differs from a reference (gold, or by default items where 2+ humans agree,
+`human_reference`). With mean pairwise error correlation rho, n judges are
+worth `n / (1 + (n - 1) * rho)` (Kish's design effect; also reported: an
+eigenvalue version and a bootstrap CI). It counts every reason judges fail
+together, including items that are hard for everyone, so it describes how
+much a vote over the panel can gain; `dependence_check` is the test for
+dependence beyond what the confusion matrices explain.
 
 Ways to get `pred_probs` for CROWDLAB (`judgelab.pred_probs`):
 
@@ -258,6 +270,13 @@ count as ties, as in the paper):
   (excess 0.19-0.23 among the GPT judges, 0.14-0.17 among Claude judges,
   0.12-0.16 across families). Plain Dawid-Skene therefore over-trusts all of
   them (estimated accuracy 0.85-0.89); the anchored fit gives 0.75-0.82.
+- Effective number of judges (`effective_judges`): on the 479 items where 2+
+  humans agree, the judges' errors have mean pairwise correlation 0.67, so
+  all 7 are worth about **1.4 independent judges** (95% CI 1.31-1.51;
+  eigenvalue estimate 1.9). The 4 GPT judges are worth 1.2 and the 3 Claude
+  judges 1.2. Using every item with unanimous human labels (2,109) gives
+  1.3. This includes items that are hard for every judge, so it measures how
+  little a larger panel adds, not how much the judges copy each other.
 
 **Diagonal prior** (`diag_prior_grid.py`; accuracy vs gold, or vs the held-out
 human label on MT-Bench):
@@ -301,11 +320,17 @@ plain DS fit it misses them entirely.
 - [cleanlab](https://github.com/cleanlab/cleanlab) CROWDLAB: consensus and
   annotator quality from a model's `pred_probs` plus labels; wrapped here as
   `crowdlab`.
-- [judgepanel](https://github.com/mohammadi-hadi/judgepanel): Dawid-Skene
-  over judge panels, agreement statistics and bootstrap uncertainty, without
-  gold labels. [judgekit](https://github.com/mohammadi-hadi/judgekit): bias
-  probes for LLM judges (position, verbosity, self-preference, calibration,
-  stability) with bootstrap CIs.
+- [judgepanel](https://github.com/mohammadi-hadi/judgepanel), the closest
+  project: Dawid-Skene over judge panels without gold labels, plus a
+  `dependence_check` of its own (four panel-level goodness-of-fit tests:
+  bivariate residuals, pattern G², tetrads, drop-one refits), an audit of
+  the fit against a small gold set, and PPI-rectified estimates. Its checks
+  ask whether the panel as a whole fits; judgelab's tests each judge pair
+  (excess agreement, by family), builds the truth from humans inside the
+  fit rather than auditing afterwards, and targets mixed human + LLM panels.
+  [judgekit](https://github.com/mohammadi-hadi/judgekit): bias probes for
+  LLM judges (position, verbosity, self-preference, calibration, stability)
+  with bootstrap CIs.
 - [judgekit-llm](https://github.com/abdulmunimjemal/judgekit) (a different
   project): calibrating and monitoring a judge against a human set, the same
   bias correction as `rogan_gladen` (Lee et al. 2025).
@@ -313,6 +338,31 @@ plain DS fit it misses them entirely.
   PPI / PPI++ (reference implementation:
   [ppi_py](https://github.com/aangelopoulos/ppi_py)): the procedures behind
   `alt_test` and `ppi_mean`.
+
+Research on correlated judges:
+
+- [Kim et al., ICML 2025](https://arxiv.org/abs/2506.07962): across 350+
+  LLMs, models agree on about 60% of their errors, most among the more
+  accurate models, and correlated errors distort LLM-as-a-judge scores.
+- [Goel et al., ICML 2025](https://arxiv.org/abs/2502.04313): CAPA, an
+  error-overlap similarity metric; judges favor models similar to
+  themselves, and errors grow more similar as models get more capable.
+- [Kohli 2026](https://arxiv.org/abs/2605.29800): nine judges from seven
+  families are worth about two effective votes (Kish effective sample size
+  from error correlations, checked with an eigenvalue estimate and a
+  difficulty-stratified null). `effective_judges` uses the same design
+  effect.
+- [Hossain, Yousefi & Lim 2026](https://arxiv.org/abs/2609.22512): ten
+  judges carry the information of about 3.5; ignoring shared errors changes
+  significance conclusions in up to 28% of comparisons.
+- [Kuai et al., COLM 2026](https://arxiv.org/abs/2604.07650): a
+  null-model audit of behavioral dependence across 18 LLMs, and reweighting
+  verifier ensembles by inferred independence.
+- [Balasubramanian et al. 2026](https://arxiv.org/abs/2601.22336):
+  aggregation that models judge dependence with Ising models instead of
+  assuming it away. `families=` in `anchored_dawid_skene` is a much cruder
+  correction (a composite likelihood that counts each family as about one
+  vote).
 
 judgelab's own part is the combination for the judge-everywhere,
 humans-on-a-subset setting: human-anchored aggregation, judge dependence

@@ -246,5 +246,22 @@ def main():
     print("\nJudge dependence beyond conditional independence (anchored fit)")
     print(dep.round(3).to_string(index=False))
 
+    # Effective number of independent judges (Kish design effect on error
+    # correlations), against two human references.
+    rows = []
+    for name, ref in [("unanimous_2plus_humans", jl.human_reference(ann, min_humans=2)),
+                      ("any_human_unanimous", jl.human_reference(ann, min_humans=1))]:
+        for panel, members in [("all_7", judges),
+                               ("openai_4", [j for j in judges if families[j] == "openai"]),
+                               ("anthropic_3", [j for j in judges if families[j] == "anthropic"])]:
+            eff = jl.effective_judges(ann, reference=ref, judges=members, n_boot=1000)
+            rows.append({"reference": name, "panel": panel, "n_judges": eff.n_judges, "n_items": eff.n_items,
+                         "mean_error_corr": eff.mean_error_corr, "n_eff_kish": eff.n_eff_kish,
+                         "ci_lo": eff.ci[0], "ci_hi": eff.ci[1], "n_eff_eigen": eff.n_eff_eigen})
+    eff_df = pd.DataFrame(rows)
+    eff_df.to_csv(RES / "judges_effective_n.csv", index=False)
+    print("\nEffective number of independent judges")
+    print(eff_df.round(3).to_string(index=False))
+
 if __name__ == "__main__":
     main()

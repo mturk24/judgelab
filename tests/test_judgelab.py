@@ -296,3 +296,42 @@ def test_dependence_check_on_anchored_result_separates_family(correlated_panel):
     within = dc[dc["same_family"]]
     assert len(within) == 3 and dc.head(3)["same_family"].all()
     assert within["excess"].min() > 3 * dc[~dc["same_family"]]["excess"].max()
+
+
+def test_effective_judges_independent_vs_correlated():
+    k = 2
+    specs = {f"j{i}": AnnotatorSpec.accurate(0.75, k) for i in range(6)}
+    labels, truth, kinds = simulate(5000, ["n", "y"], specs, seed=3)
+    ann = jl.Annotations.from_long(labels, classes=["n", "y"], kinds=kinds)
+    eff = jl.effective_judges(ann, reference=truth, n_boot=100)
+    assert eff.n_judges == 6 and eff.n_items == 5000
+    assert abs(eff.mean_error_corr) < 0.02 and eff.n_eff_kish > 5.5 and eff.n_eff_eigen > 5.5
+
+    # 4 judges in one family share errors with rho = 0.6 (error correlation 0.6
+    # within the family, 0 elsewhere): mean rho = 6 * 0.6 / 15 = 0.24, so
+    # n_eff = 6 / (1 + 5 * 0.24) = 2.73.
+    specs = {f"fam{i}": AnnotatorSpec.accurate(0.75, k, group="fam") for i in range(4)}
+    specs |= {f"solo{i}": AnnotatorSpec.accurate(0.75, k) for i in range(2)}
+    labels, truth, kinds = simulate(20000, ["n", "y"], specs, seed=4, group_corr={"fam": 0.6})
+    ann = jl.Annotations.from_long(labels, classes=["n", "y"], kinds=kinds)
+    eff = jl.effective_judges(ann, reference=truth, n_boot=100)
+    assert eff.mean_error_corr == pytest.approx(0.24, abs=0.02)
+    assert eff.n_eff_kish == pytest.approx(6 / 2.2, abs=0.15)
+    assert eff.ci[0] < eff.n_eff_kish < eff.ci[1]
+    assert eff.error_corr.loc["fam0", "fam1"] == pytest.approx(0.6, abs=0.03)
+    assert abs(eff.error_corr.loc["fam0", "solo0"]) < 0.03
+
+
+def test_human_reference_requires_unanimous_humans():
+    df = pd.DataFrame(
+        {
+            "item_id": [1, 1, 2, 2, 3, 4, 4, 1, 2, 3, 4],
+            "annotator": ["h1", "h2", "h1", "h2", "h1", "h1", "h2", "llm", "llm", "llm", "llm"],
+            "label": ["a", "a", "a", "b", "a", "b", "b", "a", "a", "b", "a"],
+        }
+    )
+    kinds = {"h1": jl.HUMAN, "h2": jl.HUMAN, "llm": jl.LLM}
+    ann = jl.Annotations.from_long(df, classes=["a", "b"], kinds=kinds)
+    ref = jl.human_reference(ann)
+    assert ref.to_dict() == {1: "a", 4: "b"}  # item 2 split, item 3 has one human
+    assert jl.human_reference(ann, min_humans=1).to_dict() == {1: "a", 3: "a", 4: "b"}

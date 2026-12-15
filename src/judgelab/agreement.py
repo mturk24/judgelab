@@ -4,6 +4,7 @@ check for annotators whose errors are correlated."""
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -165,3 +166,102 @@ def dependence_check(
     if families is not None:
         cols += ["family_a", "family_b", "same_family"]
     return pd.DataFrame(rows, columns=cols).sort_values("excess", ascending=False, ignore_index=True)
+
+
+@dataclass
+class EffectiveJudges:
+    """How many independent judges a correlated panel is worth.
+
+    ``n_eff_kish`` uses the average pairwise correlation of the judges' error
+    indicators (Kish's design effect); ``n_eff_eigen`` uses the whole
+    correlation matrix (participation ratio of its eigenvalues). ``ci`` is a
+    percentile item-bootstrap interval for ``n_eff_kish``.
+    """
+
+    n_judges: int
+    n_items: int
+    mean_error_corr: float
+    n_eff_kish: float
+    n_eff_eigen: float
+    ci: tuple[float, float]
+    error_rate: pd.Series
+    error_corr: pd.DataFrame
+
+
+def human_reference(ann: Annotations, min_humans: int = 2) -> pd.Series:
+    """Reference labels from the humans: items with at least ``min_humans``
+    human labels, all of them identical. Requiring agreement keeps reference
+    noise out of the judges' "errors" (a wrong reference makes every judge
+    that got it right look wrong at once, which inflates error correlation)."""
+    humans = [a for a in ann.annotators if ann.kinds and ann.kinds[a] != LLM]
+    if not humans:
+        raise ValueError("no human annotators; pass reference= explicitly")
+    h = ann.select(humans)
+    counts = h.counts()
+    n = counts.sum(axis=1)
+    keep = (n >= min_humans) & (counts.max(axis=1) == n)
+    classes = np.asarray(ann.classes, dtype=object)
+    return pd.Series(classes[counts[keep].argmax(axis=1)], index=h.items[keep], name="reference")
+
+
+def effective_judges(
+    ann: Annotations,
+    reference: pd.Series | None = None,
+    judges: Sequence[Hashable] | None = None,
+    min_humans: int = 2,
+    n_boot: int = 1000,
+    seed: int = 0,
+) -> EffectiveJudges:
+    """Effective number of independent judges in a panel.
+
+    A judge is "wrong" on an item when its label differs from ``reference``
+    (gold labels, or by default :func:`human_reference` with ``min_humans``).
+    With ``n`` judges whose error indicators have mean pairwise correlation
+    ``rho``, a vote over the panel carries about as much information as
+    ``n / (1 + (n - 1) * rho)`` independent judges (Kish's design effect,
+    capped at ``n``). ``rho = 0`` gives ``n``; ``rho = 1`` gives 1.
+
+    This counts every reason two judges fail together, including items that
+    are simply hard for everyone, so it is a summary of how much a panel's
+    votes overlap, not a test. :func:`dependence_check` is the test: it asks
+    whether pairs agree more than the fitted model's confusion matrices
+    predict. Correlations use items where both judges have a label; judges
+    that are never (or always) wrong on the reference items are dropped.
+    """
+    if judges is None:
+        judges = ann.of_kind(LLM) if ann.kinds else list(ann.annotators)
+    if reference is None:
+        reference = human_reference(ann, min_humans=min_humans)
+    reference = reference[reference.index.isin(ann.items)]
+    if reference.empty:
+        raise ValueError("no items with a reference label")
+    labels = ann.select(list(judges)).to_frame(decode=True, items=reference.index)
+    labels = labels.reindex(index=reference.index, columns=list(judges))
+    errors = labels.ne(reference, axis=0).astype(float).where(labels.notna())
+    errors = errors.loc[:, errors.std() > 0]
+    if errors.shape[1] < 2:
+        raise ValueError("need at least two judges with varying errors on the reference items")
+
+    def stats(e: np.ndarray) -> tuple[float, float, float, np.ndarray]:
+        r = pd.DataFrame(e).corr().to_numpy()
+        n = r.shape[0]
+        rho = float(r[~np.eye(n, dtype=bool)].mean())
+        kish = n / (1 + (n - 1) * rho) if rho > 0 else float(n)
+        eigen = n**2 / float(np.nansum(r**2))
+        return rho, min(kish, n), eigen, r
+
+    e = errors.to_numpy()
+    rho, kish, eigen, r = stats(e)
+    rng = np.random.default_rng(seed)
+    boots = [stats(e[rng.integers(0, len(e), len(e))])[1] for _ in range(n_boot)]
+    lo, hi = np.nanpercentile(boots, [2.5, 97.5]) if n_boot else (np.nan, np.nan)
+    return EffectiveJudges(
+        n_judges=errors.shape[1],
+        n_items=len(errors),
+        mean_error_corr=rho,
+        n_eff_kish=kish,
+        n_eff_eigen=eigen,
+        ci=(float(lo), float(hi)),
+        error_rate=errors.mean().rename("error_rate"),
+        error_corr=pd.DataFrame(r, index=errors.columns, columns=errors.columns),
+    )
